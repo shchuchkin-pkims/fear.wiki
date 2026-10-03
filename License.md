@@ -11,13 +11,14 @@
 | Ретранслирующий сервер и консольный бинарь | `client-console/` | AGPL-3.0-or-later |
 | Идентификация и расписание ключей (линкуется в сервер) | `identity/` | AGPL-3.0-or-later |
 | Образ серверного контейнера | `Dockerfile` | AGPL-3.0-or-later |
-| Веб-мост (Express + WebSocket-прокси) | `web/server.js` | AGPL-3.0-or-later |
+| Веб-мост (Express + WebSocket-прокси) | `web/server.js`, `web/package.json` | AGPL-3.0-or-later |
 | Настольный клиент (Qt) | `gui/` | GPL-3.0-or-later |
 | Аудиозвонки | `audio_call/` | GPL-3.0-or-later |
 | Видеозвонки | `video_call/` | GPL-3.0-or-later |
 | Обмен ключами (клиентская часть) | `key-exchange/` | GPL-3.0-or-later |
 | Обновление | `updater/` | GPL-3.0-or-later |
 | Браузерный клиент | `web/public/` | GPL-3.0-or-later |
+| Тесты | `tests/`, `build-tests/` | GPL-3.0-or-later |
 | Мобильный клиент (Android) | репозиторий [fear-mobile](https://github.com/shchuchkin-pkims/fear-mobile) | GPL-3.0-or-later |
 
 Всё, что не перечислено выше, подпадает под лицензию репозитория по умолчанию - **AGPL-3.0-or-later**.
