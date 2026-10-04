@@ -1,181 +1,162 @@
-# Сборка из исходных текстов и порядок участия в разработке
+# Сборка из исходных текстов и участие в разработке
 
-Этот раздел адресован разработчикам, желающим собирать F.E.A.R. из исходных текстов, изучать кодовую базу или предлагать изменения.
+Раздел для разработчиков: как собрать F.E.A.R. из исходных текстов, запустить тесты, выпустить релиз и предложить изменения.
 
 ## Содержание
 
 1. [Структура репозитория](#структура-репозитория)
-2. [Сборка серверной и консольной частей](#сборка-серверной-и-консольной-частей)
-3. [Сборка графического клиента Desktop](#сборка-графического-клиента-desktop)
+2. [Сборка настольных программ](#сборка-настольных-программ)
+3. [Сборка только ретранслятора](#сборка-только-ретранслятора)
 4. [Сборка клиента Android](#сборка-клиента-android)
-5. [Запуск тестов](#запуск-тестов)
-6. [Стиль кода](#стиль-кода)
-7. [Порядок открытия pull request](#порядок-открытия-pull-request)
-8. [Проверка подписей релизов](#проверка-подписей-релизов)
+5. [Тесты](#тесты)
+6. [Выпуск релиза](#выпуск-релиза)
+7. [Стиль кода](#стиль-кода)
+8. [Pull request](#pull-request)
+9. [Проверка подписей релизов](#проверка-подписей-релизов)
 
 ## Структура репозитория
 
 ```
 fear/
-├── client-console/         # консольный клиент и сервер (C11)
-│   └── src/                # main.c, server.c, server_db.c, ...
-├── identity/               # разделяемая библиотека идентичности (C)
-│   ├── identity.c          # ключи, отпечатки, pm_room_id, pm_room_key
-│   ├── identity_backup.c   # формат .fbk и его шифрование
-│   ├── server_proto.c      # обёртки команд REGISTER_HANDLE, BLOB_*
-│   └── contacts_cipher.c   # формат FCN1 (зашифрованные контакты)
-├── gui/                    # графический клиент Desktop (C++/Qt6)
-│   └── src/
-│       ├── main.cpp
-│       ├── chatwindow.{cpp,h}
-│       ├── backend.{cpp,h}    # обёртка над consoleл-клиентом через QProcess
-│       ├── widgets/           # ChatArea, Sidebar, ChatListItem, Avatar
-│       ├── theme/             # Theme.cpp с цветами для светлой/тёмной тем
-│       └── ...
-├── doc/                    # архитектурные документы и спецификации
-│   └── architecture-decisions.md
-├── Dockerfile              # серверный образ ghcr.io/.../fear-server
-└── CMakeLists.txt          # корневой
+├── client-console/     # fear: консольный клиент и ретранслятор (C11)
+├── identity/           # общая библиотека: личность, ключи комнаты, ротация,
+│                       # кадры чата, звонки, ящик, TLS, STUN (C11)
+├── gui/                # fear_gui: графический клиент (C++17, Qt 6)
+├── audio_call/         # программа голосовых звонков (Opus, PortAudio)
+├── video_call/         # программа видеозвонков (FFmpeg/VP8, SDL3)
+├── key-exchange/       # ручная передача ключа комнаты
+├── updater/            # программа обновления; tools/fear-sign – подпись релизов
+├── admin/              # fear_admin: администрирование базы ретранслятора (Qt 6)
+├── web/                # мост WebSocket и браузерный клиент (не обновлены под 0.6.0)
+├── tests/              # тесты ctest, фаззинг разборщиков
+├── doc/                # руководство, обзор, решения, описания релизов (doc/release-notes)
+├── .github/workflows/  # CI: тесты, сборки Linux и Windows, образ Docker, описания релизов
+├── Dockerfile          # образ ретранслятора ghcr.io/shchuchkin-pkims/fear-server
+└── CMakeLists.txt
 ```
 
-Клиент Android живёт в отдельном репозитории-зеркале (`AndroidStudioProjects/FEAR/`). Его структура описана в [Architecture: Android клиент](Architecture#клиент-android).
+Клиент Android – отдельный репозиторий [fear-mobile](https://github.com/shchuchkin-pkims/fear-mobile); его устройство описано в [Architecture](Architecture#клиент-android).
 
-## Сборка серверной и консольной частей
+## Сборка настольных программ
 
-Сборка тестировалась на Ubuntu 22.04, Debian 12, Alpine 3.19; Cygwin/MSYS2 на Windows.
+Linux (Ubuntu 22.04 и новее, Debian 12):
 
 ```
-sudo apt install build-essential cmake libsodium-dev libsqlite3-dev pkg-config git
 git clone https://github.com/shchuchkin-pkims/fear.git
 cd fear
-mkdir build && cd build
-cmake ..
-make -j$(nproc)
+./build.sh deps     # зависимости; SDL3 при необходимости собирается из исходников
+./build.sh          # сборка
 ```
 
-Готовые исполняемые файлы:
-- `build/bin/fear` — консольный клиент.
-- `build/bin/fear-server` — сервер-ретранслятор.
-
-Запуск:
-```
-./bin/fear-server --port 8888 --data-dir ./data
-./bin/fear client --host 127.0.0.1 --port 8888 --room test --name Alice --create
-./bin/fear client --host 127.0.0.1 --port 8888 --room test --name Bob   --join
-```
-
-## Сборка графического клиента Desktop
-
-Графический клиент использует тот же `cmake`-проект, но является отдельной целью, расположенной в подкаталоге `gui/`. Команда из корневого Makefile-а (`make fear_gui`) ссылается на устаревший stub и не работает; используйте сборку из `build/gui/`:
+Программы появляются в `build/bin/`. Графический клиент – отдельный проект CMake в `gui/`, его можно пересобрать отдельно:
 
 ```
-sudo apt install qt6-base-dev qt6-base-dev-tools libqrencode-dev libzbar-dev
-cd build
-cmake ..
-make -j$(nproc)
-make -C gui -j$(nproc) fear_gui
+make -C build/gui -j$(nproc) fear_gui     # результат – build/fear_gui
 ```
 
-Файл появится по пути `build/fear_gui` (намеренно вне `bin/` — это исторический выбор). Запуск:
+Windows: MinGW-w64 (MSYS2), CMake, Qt 6 и библиотеки в каталоге `lib/` с фиксированными именами; `build.bat` проверяет всё нужное до запуска CMake и перечисляет недостающее. Подробности – [doc/BUILD.md](https://github.com/shchuchkin-pkims/fear/blob/main/doc/BUILD.md).
+
+Параметры CMake:
+
+| Параметр | По умолчанию | Значение |
+|----------|--------------|----------|
+| `FEAR_GUI_ONLY` | OFF | Не собирать звонки, обновление и key-exchange |
+| `FEAR_TLS` | ON | TLS через OpenSSL, если он найден |
+| `FEAR_BUILD_ADMIN` | ON | Собирать `fear_admin` (нужен Qt 6, только Linux) |
+| `FEAR_BUILD_TESTS` | ON | Собирать тесты |
+| `FEAR_STATIC_MEDIA` | OFF | Статические FFmpeg и SDL3 (так собирает CI для релизов) |
+
+Каталог результатов – всегда `build/bin` внутри дерева исходников, независимо от каталога сборки CMake.
+
+## Сборка только ретранслятора
+
 ```
-./fear_gui
+sudo apt install build-essential cmake pkg-config libsodium-dev libsqlite3-dev libssl-dev
+cmake -S . -B build -DFEAR_GUI_ONLY=ON -DFEAR_BUILD_ADMIN=OFF -DFEAR_BUILD_TESTS=OFF
+cmake --build build --target fear -j$(nproc)
 ```
 
-При разработке полезно иметь два терминала: один с `tail -f /tmp/fear-debug.log`, второй для запуска. Для отладки крашей рекомендуется gdb с `set debuginfod enabled off`.
+Тот же `fear` – и консольный клиент. Локальная проверка:
+
+```
+./build/bin/fear server --port 8888
+./build/bin/fear client --host 127.0.0.1 --port 8888 --room test --name Alice --auto
+./build/bin/fear client --host 127.0.0.1 --port 8888 --room test --name Bob   --auto
+```
 
 ## Сборка клиента Android
 
-Требования:
-- JDK 17.
-- Android SDK с API 34.
-- Android NDK (для библиотеки libsodium).
-- Gradle 8.13 (поставляется в составе обёртки `gradlew`).
+Требования: JDK 17 или новее (CI использует 21), Android SDK с API 34; Gradle 8.13 поставляется обёрткой.
 
-Debug-сборка (без подписи):
 ```
-cd AndroidStudioProjects/FEAR
-./gradlew assembleDebug
-```
-APK: `app/build/outputs/apk/debug/app-debug.apk`.
-
-Release-сборка требует наличия keystore. Путь к нему и пароль конфигурируются через `local.properties`:
-```
-KEYSTORE_PATH=/абсолютный/путь/keystore.jks
-KEYSTORE_PASSWORD=...
-KEY_ALIAS=...
-KEY_PASSWORD=...
-```
-Затем:
-```
-./gradlew assembleRelease
-```
-APK: `app/build/outputs/apk/release/app-release.apk`.
-
-Установка на устройство (учтите, что `adb install` ставит APK только в первичный профиль user 0):
-```
-adb shell am force-stop com.fear   # на случай работающего процесса со старой подписью
-adb install -r app/build/outputs/apk/release/app-release.apk
+git clone https://github.com/shchuchkin-pkims/fear-mobile.git
+cd fear-mobile
+./gradlew testDebugUnitTest assembleDebug
 ```
 
-## Запуск тестов
+Отладочный APK – `app/build/outputs/apk/debug/app-debug.apk`. Релизная сборка требует ключа подписи; путь и пароли задаются в `local.properties`, затем `./gradlew assembleRelease`. APK с отладочной подписью не установится поверх релизного: Android требует того же ключа.
 
-В версии 0.5.0 автоматизированных тестов нет. Запланировано на Phase C: тестовые векторы для всех KDF-операций до начала переработки криптографии.
+Установка: `adb install -r app/build/outputs/apk/release/app-release.apk` – только в основной профиль (user 0).
 
-Ручное тестирование происходит против двух локальных клиентов и локального сервера. Основные сценарии:
-- Подключение, отправка/получение сообщения, проверка подписи.
-- Передача файла с вычислением SHA-256 на стороне получателя.
-- Аудио-вызов, видео-вызов.
-- Регистрация handle, lookup handle с другого клиента.
-- Создание/восстановление бэкапа `.fbk` и через QR-код.
+## Тесты
+
+Настольная часть – `ctest` в каталоге сборки: модульные тесты криптографического ядра (векторы отпечатка, ключей эпох, ротации, адреса ящика, ключей звонка), интеграционные тесты ретранслятора с несколькими клиентами (вход, ротация, офлайн-ящик, чтение контейнеров только владельцем, выход звонка по сигналу) и фаззинг разборщиков кадров.
+
+```
+cd build && ctest --output-on-failure -j4
+```
+
+Android – `./gradlew testDebugUnitTest` (JVM-тесты конструкций протокола на тех же векторах). CI запускает тесты обеих платформ на каждый push в `dev` и `main`.
+
+Перед выпуском проводится живая проверка на нескольких устройствах через настоящий ретранслятор: сообщения, личные чаты, офлайн-доставка, голосовые и видеозвонки в группах и личных чатах.
+
+## Выпуск релиза
+
+1. Описание релиза пишется в `doc/release-notes/vX.Y.Z.md`: первая строка – название `vX.Y.Z – Тема`, дальше текст; правила стиля – в [doc/release-notes/README.md](https://github.com/shchuchkin-pkims/fear/blob/main/doc/release-notes/README.md). Черновик из коммитов: `python3 .github/scripts/release-notes.py draft vX.Y.Z`.
+2. Тег ставится с тем же текстом: `git tag -a vX.Y.Z -F doc/release-notes/vX.Y.Z.md`.
+3. После отправки тега CI создаёт релиз с названием и описанием, собирает архивы для Linux и Windows, подписывает их ключом из секрета `FEAR_SIGN_KEY` и прикладывает вместе с `.sig`, публикует образ ретранслятора с тегами версии.
+4. APK собирается с релизным ключом локально и прикладывается к релизу fear-mobile как `fear-android-vX.Y.Z.apk`.
+
+Правка файла описания в `main` или `dev` обновляет уже выпущенный релиз: описания на странице релизов вручную не редактируются.
 
 ## Стиль кода
 
-### C / C++
+### C и C++
 
-- C-код придерживается стандарта C11. Используется `static`-внутренние функции, явные приведения типов, проверка возвращаемых значений всех криптографических вызовов.
-- C++-код придерживается C++17. Qt-наследники используют `Q_OBJECT` и сигналы/слоты. Имена классов в `PascalCase`, методы в `camelCase`, member-переменные с префиксом `m_`.
-- Отступы 4 пробела, без табов.
-- Комментарии — на английском или русском, единый язык в одном файле. Доминирующий язык в текущей кодовой базе — английский для функционала и русский для архитектурных пояснений в `doc/`.
+- C11 и C++17, отступ 4 пробела.
+- Возвращаемые значения всех криптографических вызовов проверяются; секреты затираются (`sodium_memzero`) сразу после использования.
+- Комментарии объясняют, почему код устроен так, а не что он делает; язык комментариев в файле единый.
+- Qt: классы в `PascalCase`, методы в `camelCase`, поля с префиксом `m_`.
 
-### Kotlin (Android)
+### Kotlin
 
-- Стиль Kotlin Conventions, проверяется ktlint (планируется к интеграции в CI).
-- ViewModels — единая точка истины для UI; UI компонентам не следует напрямую обращаться к Repository.
-- Запрещено использование GlobalScope; для координированных корутин — `viewModelScope` или scope активити.
+- Kotlin Coding Conventions.
+- ViewModel – единственный источник состояния интерфейса; компоненты интерфейса не обращаются к хранилищам напрямую.
+- Без `GlobalScope`: корутины в `viewModelScope` или в области жизни компонента.
 
-### Документация
+### Протокол
 
-- Технические документы — на русском, в академическом стиле, без жаргона.
-- README репозитория — двуязычный.
+- Любое изменение формата на проводе – новая доменная строка (`…v3`) и тестовые векторы, общие для обеих платформ, написанные до реализации.
 
-## Порядок открытия pull request
+## Pull request
 
-1. Создайте форк репозитория и ветку для своей задачи (`fix/тема` или `feature/тема`).
-2. Внесите изменения. Если они затрагивают wire-протокол — сначала откройте обсуждение в Issues.
-3. Перед коммитом убедитесь, что:
-   - Сборка проходит на Linux (`make -j$(nproc)` и `make -C gui fear_gui`).
-   - Сборка Android-клиента (`./gradlew assembleRelease`) завершается без ошибок.
-   - Изменения протокола, если они есть, отражены в [Architecture-Wire-Protocol](Architecture-Wire-Protocol).
-4. Пишите содержательные сообщения коммитов: что меняется, почему, что было раньше.
-5. Откройте PR против ветки `dev`. Описание PR должно содержать: контекст задачи, перечень изменений, ручное подтверждение работоспособности, список затронутых файлов.
-6. После ревью внесите правки в той же ветке (force-push допустим). После одобрения PR будет смерджен с rebase.
+1. Форк и ветка для задачи (`fix/тема`, `feature/тема`).
+2. Изменение протокола – сначала обсуждение в Issues.
+3. Перед отправкой: сборка и `ctest` на Linux, `./gradlew testDebugUnitTest assembleDebug` для Android, обновлённые [Сетевой протокол](Architecture-Wire-Protocol) и [Криптография](Security-Cryptography), если затронуты.
+4. Сообщения коммитов – что меняется, почему и что было раньше.
+5. PR – против ветки `dev`.
 
 ## Проверка подписей релизов
 
-После выхода Phase 0 (включает minisign-подпись) каждый релизный артефакт сопровождается отделённой подписью с расширением `.minisig`. Проверка:
+Архивы для Linux и Windows подписаны Ed25519; подпись – base64 в файле `.sig` рядом с архивом, открытый ключ – `pubkey=` в `bin/updater.conf`. Проверка OpenSSL (1.1.1 и новее):
 
 ```
-sudo apt install minisign
-
-# Загрузите публичный ключ проекта (опубликован на сайте и в Acknowledgements)
-curl -O https://fear-project.ru/keys/fear-release.pub
-
-# Скачайте артефакт и его подпись
-curl -LO https://github.com/shchuchkin-pkims/fear/releases/download/v0.5.0/app-release.apk
-curl -LO https://github.com/shchuchkin-pkims/fear/releases/download/v0.5.0/app-release.apk.minisig
-
-# Проверка
-minisign -V -p fear-release.pub -m app-release.apk
+printf -- '-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEASuANEXd3se5JpOq24wJnfGnFF9WS5nzGsle8mBS2Wr8=\n-----END PUBLIC KEY-----\n' > fear-release.pem
+tr -d '\r\n' < fear-linux-x86_64-v0.6.0.zip.sig | base64 -d > fear.sig.bin
+openssl pkeyutl -verify -pubin -inkey fear-release.pem -rawin \
+    -in fear-linux-x86_64-v0.6.0.zip -sigfile fear.sig.bin
 ```
 
-Если выводится `Signature and comment signature verified`, файл аутентичен и не повреждён.
+Ожидаемый ответ – `Signature Verified Successfully`. Префикс `MCowBQYDK2VwAyEA` – стандартный заголовок открытого ключа Ed25519 в формате SubjectPublicKeyInfo.
+
+APK проверяется по сертификату подписи: `apksigner verify --print-certs fear-android-v0.6.0.apk` – SHA-256 сертификата `c7b89abf8ff8e1b661ace6a737b8cdb92d88e18bf55d4c96d949048d6fe2ffdd`.
